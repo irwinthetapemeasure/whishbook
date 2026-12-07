@@ -69,6 +69,26 @@ CREATE TABLE IF NOT EXISTS quiz_answers (
     updated_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (person_id, question_id)
 );
+-- Name draw ("Secret Santa"): the admin's list of names, each optionally linked to an account.
+-- Names persist from year to year so past pairings can be avoided.
+CREATE TABLE IF NOT EXISTS draw_names (
+    id         INTEGER PRIMARY KEY,
+    group_id   INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL COLLATE NOCASE,
+    household  TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+    person_id  INTEGER UNIQUE REFERENCES people(id) ON DELETE SET NULL,
+    UNIQUE(group_id, name)
+);
+-- Who gives to whom, per group and year. Past years can also be typed in by the admin (manual=1).
+CREATE TABLE IF NOT EXISTS draw_pairs (
+    group_id     INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    year         INTEGER NOT NULL,
+    giver_id     INTEGER NOT NULL REFERENCES draw_names(id) ON DELETE CASCADE,
+    receiver_id  INTEGER NOT NULL REFERENCES draw_names(id) ON DELETE CASCADE,
+    manual       INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (group_id, year, giver_id)
+);
 """
 
 
@@ -420,6 +440,95 @@ class Database:
                     "updated_at=CASE WHEN answer=excluded.answer THEN updated_at ELSE CURRENT_TIMESTAMP END",
                     (person_id, qid, text),
                 )
+
+    # ---- name draw ------------------------------------------------------
+    def draw_names(self, group_id: int):
+        with self.connect() as c:
+            return c.execute(
+                "SELECT d.id, d.name, d.household, d.person_id, p.name AS person_name "
+                "FROM draw_names d LEFT JOIN people p ON p.id = d.person_id "
+                "WHERE d.group_id=? ORDER BY d.name",
+                (group_id,),
+            ).fetchall()
+
+    def get_draw_name(self, name_id: int):
+        with self.connect() as c:
+            return c.execute("SELECT * FROM draw_names WHERE id=?", (name_id,)).fetchone()
+
+    def draw_name_by_name(self, group_id: int, name: str):
+        with self.connect() as c:
+            return c.execute(
+                "SELECT * FROM draw_names WHERE group_id=? AND name=?", (group_id, name)
+            ).fetchone()
+
+    def add_draw_name(self, group_id: int, name: str, household: str) -> int:
+        with self.connect() as c:
+            return c.execute(
+                "INSERT INTO draw_names(group_id, name, household) VALUES(?, ?, ?)",
+                (group_id, name, household),
+            ).lastrowid
+
+    def update_draw_name(self, name_id: int, name: str, household: str) -> None:
+        with self.connect() as c:
+            c.execute("UPDATE draw_names SET name=?, household=? WHERE id=?", (name, household, name_id))
+
+    def delete_draw_name(self, name_id: int) -> None:
+        with self.connect() as c:
+            c.execute("DELETE FROM draw_names WHERE id=?", (name_id,))
+
+    def link_draw_name(self, name_id: int, person_id: Optional[int]) -> None:
+        """Match a name on the list to an account (or unlink it with None)."""
+        with self.connect() as c:
+            if person_id is not None:
+                c.execute("UPDATE draw_names SET person_id=NULL WHERE person_id=?", (person_id,))
+            c.execute("UPDATE draw_names SET person_id=? WHERE id=?", (person_id, name_id))
+
+    def draw_years(self, group_id: int):
+        """{year: number of pairs, manual flag} for every year with a draw, newest first."""
+        with self.connect() as c:
+            return c.execute(
+                "SELECT year, COUNT(*) AS pairs, MAX(manual) AS manual FROM draw_pairs "
+                "WHERE group_id=? GROUP BY year ORDER BY year DESC",
+                (group_id,),
+            ).fetchall()
+
+    def draw_pairs(self, group_id: int, year: int):
+        """{giver_name_id: receiver_name_id} for one year. Only for past years or the draw itself."""
+        with self.connect() as c:
+            return {r["giver_id"]: r["receiver_id"] for r in c.execute(
+                "SELECT giver_id, receiver_id FROM draw_pairs WHERE group_id=? AND year=?",
+                (group_id, year))}
+
+    def save_draw(self, group_id: int, year: int, pairs: dict, manual: bool = False) -> None:
+        """Replace a year's pairs in one transaction."""
+        with self.connect() as c:
+            c.execute("DELETE FROM draw_pairs WHERE group_id=? AND year=?", (group_id, year))
+            for giver, receiver in pairs.items():
+                c.execute(
+                    "INSERT INTO draw_pairs(group_id, year, giver_id, receiver_id, manual) "
+                    "VALUES(?, ?, ?, ?, ?)",
+                    (group_id, year, giver, receiver, int(manual)),
+                )
+
+    def clear_draw(self, group_id: int, year: int) -> None:
+        with self.connect() as c:
+            c.execute("DELETE FROM draw_pairs WHERE group_id=? AND year=?", (group_id, year))
+
+    def my_draw(self, person_id: int, year: int):
+        """The person's own draw for a year: their name row and who they're buying for.
+
+        Only ever looks up the pair where this person is the giver, so it can't reveal
+        who is buying for them.
+        """
+        with self.connect() as c:
+            return c.execute(
+                "SELECT me.id AS name_id, r.name AS receiver_name, r.person_id AS receiver_person_id "
+                "FROM draw_names me "
+                "LEFT JOIN draw_pairs dp ON dp.giver_id = me.id AND dp.year=? "
+                "LEFT JOIN draw_names r ON r.id = dp.receiver_id "
+                "WHERE me.person_id=?",
+                (year, person_id),
+            ).fetchone()
 
     # ---- backups --------------------------------------------------------
     def backup(self, backup_dir: str, keep: int) -> str:

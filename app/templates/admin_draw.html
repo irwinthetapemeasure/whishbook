@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Name draw{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin">← Back to admin</a></p>
+<h1>Name draw <span class="muted">{{ year }}</span></h1>
+
+<div class="card status-card {% if drawn %}on{% endif %}">
+  <div>
+    <h2>{% if drawn %}Names are drawn{% else %}Not drawn yet{% endif %}</h2>
+    <p class="muted small">
+      {% if drawn %}Everyone sees who they're buying for once their account is matched to their name below.
+      Nobody, including you, can see anyone else's pick.
+      {% else %}Add everyone taking part, then draw. Nobody gets themselves, anyone in their own household,
+      or the same person as last year (and the app tries to avoid the last {{ AVOID_YEARS }} years).{% endif %}
+    </p>
+  </div>
+  {% if drawn %}
+  <div class="actions">
+    <form method="post" action="/admin/draw/run" data-confirm="Draw again? Everyone gets a new person, and anyone who already looked will have the wrong one.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="redo" value="1">
+      <button class="secondary">Draw again</button>
+    </form>
+    <form method="post" action="/admin/draw/undo" data-confirm="Undo this year's draw? Nobody will have a name until you draw again.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="danger">Undo draw</button>
+    </form>
+  </div>
+  {% else %}
+  <form method="post" action="/admin/draw/run">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if request.query_params.get("stuck") %}<input type="hidden" name="allow_repeats" value="1">
+    <button>Draw anyway, allowing repeats</button>
+    {% else %}<button {% if names|length < 3 %}disabled{% endif %}>Draw names</button>{% endif %}
+  </form>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Names <span class="muted small">{{ names|length }}</span></h2>
+  <p class="muted small">Households keep partners or families from drawing each other: give them the same household
+    (e.g. "Smiths"). Leave it blank if it doesn't matter. Match each name to the account that person signed up with.</p>
+  {% if names %}
+  <ul class="admin-people draw-names">
+    {% for n in names %}
+    <li class="person-row">
+      <div class="person-head">
+        <span class="avatar av-{{ loop.index0 % 6 }}" aria-hidden="true">{{ n.name[:1] | upper }}</span>
+        <strong class="person-name">{{ n.name }}</strong>
+        {% if n.household %}<span class="tag">{{ n.household }}</span>{% endif %}
+        {% if n.person_id %}<span class="muted small">account: {{ n.person_name }}</span>
+        {% else %}<span class="pill pill-off">Not matched</span>{% endif %}
+      </div>
+      <div class="person-actions">
+        <form method="post" action="/admin/draw/names/{{ n.id }}/link" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select name="person_id" aria-label="Account for {{ n.name }}">
+            <option value="">No account yet</option>
+            {% for p in people %}{% if p.id == n.person_id or p.id not in linked %}
+            <option value="{{ p.id }}" {% if p.id == n.person_id %}selected{% endif %}>{{ p.name }}</option>
+            {% endif %}{% endfor %}
+          </select>
+          <button class="secondary">Match</button>
+        </form>
+        <form method="post" action="/admin/draw/names/{{ n.id }}/edit" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input name="name" value="{{ n.name }}" maxlength="40" required aria-label="Name">
+          <input name="household" value="{{ n.household }}" maxlength="{{ HOUSEHOLD_LEN }}" placeholder="Household" aria-label="Household for {{ n.name }}" {% if drawn %}readonly{% endif %}>
+          <button class="secondary">Save</button>
+        </form>
+        {% if not drawn %}
+        <form method="post" action="/admin/draw/names/{{ n.id }}/delete" class="inline" data-confirm="Take {{ n.name }} out of the draw? Their past picks are forgotten too.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="danger">Remove</button>
+        </form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No names yet.</p>
+  {% endif %}
+  {% if not drawn %}
+  <form method="post" action="/admin/draw/names" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name <input name="name" maxlength="40" required></label>
+    <label>Household <span class="muted small">(optional)</span><input name="household" maxlength="{{ HOUSEHOLD_LEN }}"></label>
+    <button>Add name</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Past years</h2>
+  <p class="muted small">The draw avoids giving anyone the same person as before. If last year's names were picked
+    out of a hat, type them in so this year's draw knows.</p>
+  {% if past_years %}
+  <ul>
+    {% for y in past_years %}<li><a href="/admin/draw/history/{{ y.year }}">{{ y.year }}</a>
+      <span class="muted small">{{ y.pairs }} pick{{ "s" if y.pairs != 1 }}{% if y.manual %}, typed in{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if names %}<p><a class="button secondary" href="/admin/draw/history/{{ last_year }}">Enter {{ last_year }}'s picks</a></p>{% endif %}
+</div>
+{% endblock %}

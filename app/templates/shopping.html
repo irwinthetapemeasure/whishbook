@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>My shopping list <span class="muted">{{ year }}</span></h1>
+{% include "_draw_banner.html" %}
 {% if claims %}
 <ul class="items">
   {% for c in claims %}

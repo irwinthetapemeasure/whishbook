@@ -225,3 +225,14 @@ label.check input { width: auto; margin: 0; }
   .quiz-head .small-mark { display: none; }
   .qrow::before { display: none; }
 }
+
+/* Name draw */
+.draw-card { display: flex; gap: 16px; align-items: center; border-left: 5px solid var(--gold); }
+.draw-card.drawn { border-left-color: var(--accent); }
+.draw-card p { margin: 0; }
+.draw-mark { display: grid; place-items: center; width: 52px; height: 52px; flex: none; font-size: 1.6rem;
+  border-radius: 50%; background: var(--gold-soft); }
+.draw-label { font-weight: 600; color: var(--muted); }
+.draw-name { font-family: var(--serif); font-weight: 700; font-size: 1.6rem; line-height: 1.2; margin: 2px 0 4px !important; }
+.draw-names select { width: auto; margin: 0; max-width: 180px; }
+.draw-names .person-head .tag { background: var(--gold-soft); color: var(--gold); border-color: transparent; }
