@@ -5,6 +5,7 @@
 {% if years|length > 1 %}<nav class="years">
   {% for y in years %}<a href="/p/{{ person.id }}?year={{ y }}" class="{% if y == shown_year %}current{% endif %}">{{ y }}</a>{% endfor %}
 </nav>{% endif %}
+{% if is_owner and editable %}{% include "_draw_banner.html" %}{% endif %}
 {% if quiz_on and (about or is_owner) %}
 <details class="card about"{% if not is_owner and about and not items %} open{% endif %}>
   <summary><span class="about-title">📝 {% if is_owner %}My answers{% else %}About {{ person.name }}{% endif %}</span>

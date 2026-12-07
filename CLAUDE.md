@@ -11,17 +11,19 @@ Self-hosted Christmas wish-list site for the owner's gift exchanges. Repo: `irwi
 - Lists are per **calendar year**; past years are viewable but read-only. "Start from last year's list" copies *all* items (copying only unclaimed ones would leak claims).
 - The **first person to join a group is its admin.** Groups are created only from the NAS CLI (`app.manage`), never from the web.
 - **Questionnaire ("All about me"):** per-group, off by default, toggled and edited by the group's admin at `/admin/questionnaire`. Turning it on with no questions loads the "Family favourites" template (the family's paper wish-list sheet). Presets live in `app/questionnaire.py`; loading one replaces all questions and their answers. New joiners land on `/questionnaire` (can skip); anyone with an unsaved question is sent there on every login until they save once (blanks allowed). Adding a question re-prompts everyone. Answers belong to the person (not the year) and are **visible to the whole group** in an "About <name>" panel on their list; turning it off hides answers without deleting them.
+- **Name draw (2026-12-07, for 2027):** per group at `/admin/draw`. The admin keeps a list of names (`draw_names`, persistent across years, optional **household** tag, each optionally linked to one account in the group; an exact name match links automatically). "Draw names" assigns everyone one recipient per calendar year (`draw_pairs`): never self, never same household (owner chose this), never last year's pick, and tries to avoid the last 3 years (`app/draw.py`). If no valid draw exists the admin may "Draw anyway, allowing repeats". Past years can be typed in at `/admin/draw/history/<year>`. Nobody, including the admin, can see the current year's pairs; people see only their own pick in a banner (`db.my_draw` only looks up the giver side). Names are locked once drawn until "Undo draw".
 - The owner is a separate person in each exchange; "Switch to another gift exchange" on the home page clears the session.
 
 ## Stack and layout
 Python 3.12, FastAPI, Jinja2 server-rendered pages, SQLite (`/data/christmas.db`), no JS framework (`static/app.js` only does confirm dialogs).
 - `app/main.py`: `create_app(settings)` factory holding all routes, the session middleware, the CSRF dependency, the `BodyLimit` ASGI middleware and security headers. Uvicorn entry is `app.main:get_app --factory`.
-- `app/db.py`: schema and all queries (parameterised). Tables: groups, people(group_id), items, claims, login_attempts, quiz_settings, quiz_questions, quiz_answers (no migration tool: new tables only, never ALTER).
+- `app/db.py`: schema and all queries (parameterised). Tables: groups, people(group_id), items, claims, login_attempts, quiz_settings, quiz_questions, quiz_answers, draw_names, draw_pairs (no migration tool: new tables only, never ALTER).
 - `app/security.py`: argon2 hashing, signed-cookie sessions (itsdangerous), CSRF, `Limiter` (escalating lockouts), Turnstile verification (fails closed).
+- `app/draw.py`: the name-draw algorithm (`make_draw`).
 - `app/questionnaire.py`: preset questionnaire templates (`TEMPLATES`).
 - `app/manage.py`: CLI: `list`, `add-group`, `set-passphrase`, `rename-group`, `make-admin`, `reset-pin`, `delete-group`.
 - `app/config.py`: env vars `SECRET_KEY` (required, 32+ chars), `DATA_DIR`, `DB_PATH`, `COOKIE_SECURE`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `TRUST_CF_CONNECTING_IP`, `BACKUP_DIR`, `BACKUP_KEEP`, `SESSION_DAYS`.
-- `tests/`: pytest, 42 tests (gate, group isolation, lockouts, claim privacy, authorization, CSRF, headers, CLI, questionnaire).
+- `tests/`: pytest, 54 tests (gate, group isolation, lockouts, claim privacy, authorization, CSRF, headers, CLI, questionnaire, name draw).
 
 Session cookie holds `gid`, `gv` (the group's gate_version, bumped when its passphrase changes, which logs everyone out), `pid`, `ph` (last 16 chars of the PIN hash, so a PIN change logs that person out elsewhere) and `csrf`.
 

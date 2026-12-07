@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Who's here?</h1>
+{% include "_draw_banner.html" %}
 {% if me %}<p>You're logged in as <strong>{{ me.name }}</strong>. Pick someone to see their list.</p>
 {% else %}<p>Pick your name to log in, or add yourself if you're new.</p>{% endif %}
 <ul class="people">

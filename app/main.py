@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import Settings, load_settings
 from .db import Database
+from .draw import AVOID_YEARS, make_draw
 from .questionnaire import TEMPLATES
 from .security import (
     SESSION_COOKIE,
@@ -36,6 +37,8 @@ MAX_ITEMS_PER_YEAR = 100
 MAX_QUESTIONS = 40
 QUESTION_LEN = 200
 ANSWER_LEN = 500
+MAX_DRAW_NAMES = 100
+HOUSEHOLD_LEN = 40
 NAME_RE = re.compile(r"^[\w][\w '.-]{0,39}$")
 PIN_RE = re.compile(r"^\d{4,6}$")
 PRIORITIES = {1: "Really want", 2: "Would like", 3: "Nice to have"}
@@ -254,10 +257,26 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def flash(request: Request, msg: str, kind: str = "info"):
         sess(request).setdefault("flash", []).append([kind, msg])
 
+    def draw_status(me):
+        """What this person should see about the name draw (never anyone else's pick)."""
+        if not me:
+            return None
+        year = current_year()
+        mine = db.my_draw(me["id"], year)
+        if mine and mine["receiver_name"]:
+            return {"state": "drawn", "name": mine["receiver_name"],
+                    "person_id": mine["receiver_person_id"]}
+        drawn = any(y["year"] == year for y in db.draw_years(me["group_id"]))
+        if mine:
+            return {"state": "left_out" if drawn else "waiting"}
+        return {"state": "unlinked"} if drawn else None
+
     def render(request: Request, template: str, status: int = 200, **ctx):
         s = sess(request)
+        me = current_person(request)
         ctx.update(
-            me=current_person(request),
+            me=me,
+            draw=draw_status(me),
             group=current_group(request),
             csrf=s.get("csrf", ""),
             flashes=s.pop("flash", []),
@@ -741,6 +760,166 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             db.delete_person(person_id)
             flash(request, f"Deleted {person['name']} and all their lists.")
         return go("/admin")
+
+    # ---- name draw (admin) ------------------------------------------------------
+    def own_draw_name(me, name_id: int):
+        row = db.get_draw_name(name_id)
+        if not row or row["group_id"] != me["group_id"]:
+            raise StarletteHTTPException(404)
+        return row
+
+    def drawn_this_year(group_id: int) -> bool:
+        return any(y["year"] == current_year() for y in db.draw_years(group_id))
+
+    def clean_household(raw: str) -> str:
+        return " ".join((raw or "").split())[:HOUSEHOLD_LEN]
+
+    @app.get("/admin/draw", response_class=HTMLResponse)
+    async def admin_draw(request: Request):
+        me = require_admin(request)
+        gid = me["group_id"]
+        names = db.draw_names(gid)
+        linked = {n["person_id"] for n in names if n["person_id"]}
+        this_year = current_year()
+        years = db.draw_years(gid)
+        # Never show this year's pairs: the admin is usually taking part too.
+        return render(request, "admin_draw.html", names=names,
+                      people=db.list_people(gid), linked=linked,
+                      drawn=any(y["year"] == this_year for y in years),
+                      past_years=[y for y in years if y["year"] < this_year],
+                      last_year=this_year - 1, AVOID_YEARS=AVOID_YEARS,
+                      HOUSEHOLD_LEN=HOUSEHOLD_LEN)
+
+    @app.post("/admin/draw/names")
+    async def admin_draw_add(request: Request, name: str = Form(""), household: str = Form("")):
+        me = require_admin(request)
+        gid = me["group_id"]
+        clean = clean_name(name)
+        if drawn_this_year(gid):
+            flash(request, "Names have already been drawn this year. Undo the draw to change who's in it.", "error")
+        elif not clean:
+            flash(request, "Names can be up to 40 letters, numbers, spaces, apostrophes, dots or dashes.", "error")
+        elif db.draw_name_by_name(gid, clean):
+            flash(request, f"{clean} is already on the list.", "error")
+        elif len(db.draw_names(gid)) >= MAX_DRAW_NAMES:
+            flash(request, f"The draw is limited to {MAX_DRAW_NAMES} names.", "error")
+        else:
+            nid = db.add_draw_name(gid, clean, clean_household(household))
+            # Save the admin a step when someone has already joined under that exact name.
+            person = db.person_by_name(gid, clean)
+            if person and not any(n["person_id"] == person["id"] for n in db.draw_names(gid)):
+                db.link_draw_name(nid, person["id"])
+            flash(request, f"Added {clean}.")
+        return go("/admin/draw")
+
+    @app.post("/admin/draw/names/{name_id}/edit")
+    async def admin_draw_edit(request: Request, name_id: int, name: str = Form(""),
+                              household: str = Form("")):
+        me = require_admin(request)
+        row = own_draw_name(me, name_id)
+        clean = clean_name(name)
+        house = clean_household(household)
+        existing = db.draw_name_by_name(me["group_id"], clean) if clean else None
+        if not clean or (existing and existing["id"] != name_id):
+            flash(request, "That name is invalid or already on the list.", "error")
+        elif house.casefold() != row["household"].casefold() and drawn_this_year(me["group_id"]):
+            flash(request, "Names have already been drawn this year. Undo the draw to change households.", "error")
+        else:
+            db.update_draw_name(name_id, clean, house)
+            flash(request, f"Saved {clean}.")
+        return go("/admin/draw")
+
+    @app.post("/admin/draw/names/{name_id}/delete")
+    async def admin_draw_delete(request: Request, name_id: int):
+        me = require_admin(request)
+        row = own_draw_name(me, name_id)
+        if drawn_this_year(me["group_id"]):
+            flash(request, "Names have already been drawn this year. Undo the draw to change who's in it.", "error")
+        else:
+            db.delete_draw_name(name_id)
+            flash(request, f"Removed {row['name']} from the draw.")
+        return go("/admin/draw")
+
+    @app.post("/admin/draw/names/{name_id}/link")
+    async def admin_draw_link(request: Request, name_id: int, person_id: str = Form("")):
+        me = require_admin(request)
+        row = own_draw_name(me, name_id)
+        if not person_id:
+            db.link_draw_name(name_id, None)
+            flash(request, f"{row['name']} is no longer matched to an account.")
+            return go("/admin/draw")
+        try:
+            person = admin_target(me, int(person_id))
+        except ValueError:
+            raise StarletteHTTPException(404)
+        db.link_draw_name(name_id, person["id"])
+        flash(request, f"Matched {row['name']} to {person['name']}'s account.")
+        return go("/admin/draw")
+
+    @app.post("/admin/draw/run")
+    async def admin_draw_run(request: Request, allow_repeats: str = Form(""), redo: str = Form("")):
+        me = require_admin(request)
+        gid, year = me["group_id"], current_year()
+        if drawn_this_year(gid) and redo != "1":
+            flash(request, "Names are already drawn for this year.", "error")
+            return go("/admin/draw")
+        names = [(n["id"], n["household"]) for n in db.draw_names(gid)]
+        if len(names) < 3:
+            flash(request, "Add at least 3 names before drawing.", "error")
+            return go("/admin/draw")
+        # history[0] is last year, history[1] the year before, and so on (empty if no draw).
+        history = [db.draw_pairs(gid, year - k) for k in range(1, AVOID_YEARS + 1)]
+        pairs, avoided = make_draw(names, history, allow_repeats == "1")
+        if not pairs:
+            flash(request, "There's no way to draw names that keeps households apart and avoids "
+                  "last year's picks. Check the households, or draw again allowing repeats.", "error")
+            return go("/admin/draw?stuck=1")
+        db.save_draw(gid, year, pairs)
+        log.info("Names drawn for group %s, %s (avoided %s past years)", gid, year, avoided)
+        if avoided == 0 and any(history):
+            note = " Some people may have the same person as last year."
+        elif avoided:
+            note = f" Nobody has the same person as in the last {avoided} year{'s' if avoided != 1 else ''}."
+        else:
+            note = ""
+        flash(request, f"Names drawn for {year}!{note} Everyone sees who they have once their "
+              "account is matched to their name.")
+        return go("/admin/draw")
+
+    @app.post("/admin/draw/undo")
+    async def admin_draw_undo(request: Request):
+        me = require_admin(request)
+        db.clear_draw(me["group_id"], current_year())
+        flash(request, "This year's draw is undone. Nobody has a name until you draw again.")
+        return go("/admin/draw")
+
+    def past_draw_year(year: int) -> int:
+        if not 2000 <= year < current_year():
+            raise StarletteHTTPException(404)
+        return year
+
+    @app.get("/admin/draw/history/{year}", response_class=HTMLResponse)
+    async def admin_draw_history(request: Request, year: int):
+        me = require_admin(request)
+        past_draw_year(year)
+        return render(request, "admin_draw_history.html", shown_year=year,
+                      names=db.draw_names(me["group_id"]), pairs=db.draw_pairs(me["group_id"], year))
+
+    @app.post("/admin/draw/history/{year}")
+    async def admin_draw_history_save(request: Request, year: int):
+        me = require_admin(request)
+        past_draw_year(year)
+        form = await request.form()
+        ids = {n["id"] for n in db.draw_names(me["group_id"])}
+        pairs = {}
+        for g in ids:
+            raw = str(form.get(f"n{g}", ""))
+            if raw.isdigit() and int(raw) in ids and int(raw) != g:
+                pairs[g] = int(raw)
+        db.save_draw(me["group_id"], year, pairs, manual=True)
+        flash(request, f"Saved {len(pairs)} pick{'s' if len(pairs) != 1 else ''} for {year}. "
+              "The next draw will avoid them.")
+        return go("/admin/draw")
 
     @app.post("/admin/passphrase")
     async def admin_passphrase(request: Request, passphrase: str = Form(""),

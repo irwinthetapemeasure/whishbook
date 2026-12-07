@@ -1,0 +1,21 @@
+{% if draw %}
+<div class="card draw-card {{ draw.state }}">
+  <span class="draw-mark" aria-hidden="true">🎁</span>
+  <div>
+  {% if draw.state == "drawn" %}
+    <p class="draw-label">This year you're buying for</p>
+    <p class="draw-name">{% if draw.person_id %}<a href="/p/{{ draw.person_id }}">{{ draw.name }}</a>{% else %}{{ draw.name }}{% endif %}</p>
+    <p class="muted small">{% if draw.person_id %}Keep it secret! Open their list to see what they'd like.{% else %}Keep it secret! They haven't been matched to an account yet, so their list isn't linked here.{% endif %}</p>
+  {% elif draw.state == "waiting" %}
+    <p class="draw-label">Names haven't been drawn yet</p>
+    <p class="muted small">You're on the list. Once the names are drawn, you'll see who you're buying for here.</p>
+  {% elif draw.state == "left_out" %}
+    <p class="draw-label">You weren't in this year's draw</p>
+    <p class="muted small">Ask the organiser if that's a mistake.</p>
+  {% else %}
+    <p class="draw-label">Names have been drawn</p>
+    <p class="muted small">The organiser still needs to match your account to your name. Once they do, you'll see who you're buying for here.</p>
+  {% endif %}
+  </div>
+</div>
+{% endif %}

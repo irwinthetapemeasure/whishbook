@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ shown_year }} picks{% endblock %}
+{% block content %}
+<p class="small"><a href="/admin/draw">← Back to the name draw</a></p>
+<h1>Who had whom <span class="muted">{{ shown_year }}</span></h1>
+<p class="muted">The next draw makes sure nobody gets the same person again. Leave anyone you don't know blank.</p>
+{% if names %}
+<form method="post" action="/admin/draw/history/{{ shown_year }}" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for n in names %}
+  <label>{{ n.name }} bought for
+    <select name="n{{ n.id }}">
+      <option value="">Don't know / wasn't in it</option>
+      {% for r in names %}{% if r.id != n.id %}
+      <option value="{{ r.id }}" {% if pairs.get(n.id) == r.id %}selected{% endif %}>{{ r.name }}</option>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
+  {% endfor %}
+  <button>Save {{ shown_year }}</button>
+</form>
+{% else %}
+<p class="muted">Add names to the draw first.</p>
+{% endif %}
+{% endblock %}
